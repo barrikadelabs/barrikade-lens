@@ -36,6 +36,7 @@ func run() error {
 	clusterName := flag.String("cluster-name", os.Getenv("LENS_CLUSTER_NAME"), "display name for this cluster")
 	resync := flag.Duration("full-relist", 6*time.Hour, "full reconciliation interval")
 	flag.Parse()
+
 	if *configPath == "" {
 		var err error
 		*configPath, err = config.Path()

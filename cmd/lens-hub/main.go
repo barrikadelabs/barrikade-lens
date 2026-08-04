@@ -17,7 +17,7 @@ import (
 	"github.com/barrikadelabs/barrikade-lens/internal/hub"
 )
 
-var version = "2.0.0-dev"
+var version = "2.0.0-dev" //TODO: bump version when dev complete
 
 func main() {
 	if err := run(); err != nil {
@@ -27,6 +27,7 @@ func main() {
 }
 
 func run() error {
+	//init CLI flags
 	listen := flag.String("listen", env("LENS_LISTEN", ":8080"), "HTTP listen address")
 	databaseURL := flag.String("database-url", os.Getenv("LENS_DATABASE_URL"), "PostgreSQL connection URL")
 	publicURL := flag.String("public-url", env("LENS_PUBLIC_URL", "http://localhost:8080"), "public Hub base URL")
@@ -81,29 +82,52 @@ func run() error {
 			return err
 		}
 	}
-	server, err := hub.NewServer(ctx, hub.Config{Pool: pool, JWTSecret: []byte(*jwtSecret), DevAdminToken: *devAdminToken, DefaultOrganizationID: *organizationID, DefaultOrganizationName: *organizationName, PublicURL: *publicURL, Logger: slog.Default(), UIDir: *uiDir, OIDCIssuer: *oidcIssuer, OIDCClientID: *oidcClientID, OIDCClientSecret: *oidcClientSecret, OIDCRedirectURI: *oidcRedirectURI, OIDCAdminGroup: *oidcAdminGroup, GitHubWebhookSecret: []byte(*githubWebhookSecret), GitHubClient: githubClient})
+	server, err := hub.NewServer(
+		ctx,
+		hub.Config{Pool: pool,
+			JWTSecret:               []byte(*jwtSecret),
+			DevAdminToken:           *devAdminToken,
+			DefaultOrganizationID:   *organizationID,
+			DefaultOrganizationName: *organizationName,
+			PublicURL:               *publicURL,
+			Logger:                  slog.Default(),
+			UIDir:                   *uiDir,
+			OIDCIssuer:              *oidcIssuer,
+			OIDCClientID:            *oidcClientID,
+			OIDCClientSecret:        *oidcClientSecret,
+			OIDCRedirectURI:         *oidcRedirectURI,
+			OIDCAdminGroup:          *oidcAdminGroup,
+			GitHubWebhookSecret:     []byte(*githubWebhookSecret),
+			GitHubClient:            githubClient})
+
 	if err != nil {
 		return err
 	}
+
 	httpServer := &http.Server{Addr: *listen, Handler: server.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 35 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
 	errChannel := make(chan error, 5)
+
 	go func() { errChannel <- hub.Worker{Pool: pool, Logger: slog.Default()}.Run(ctx) }()
 	go func() { errChannel <- hub.WebhookWorker{Pool: pool, Logger: slog.Default()}.Run(ctx) }()
+
 	if *catalogEnabled {
 		provider := &catalog.OAKProvider{ProviderID: "public-api-catalog", Name: "Public API Catalog", ManifestURL: *catalogManifest}
 		go func() {
 			errChannel <- (&hub.CatalogWorker{Pool: pool, Provider: provider, Logger: slog.Default()}).Run(ctx)
 		}()
 	}
+
 	if githubClient != nil {
 		go func() {
 			errChannel <- hub.RepositoryWorker{Pool: pool, Client: githubClient, Logger: slog.Default()}.Run(ctx)
 		}()
 	}
+
 	go func() {
 		slog.Info("Lens Hub listening", "address", *listen, "version", version)
 		errChannel <- httpServer.ListenAndServe()
 	}()
+
 	select {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
